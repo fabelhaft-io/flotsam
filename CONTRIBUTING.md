@@ -23,7 +23,7 @@ Before you open a pull request, run:
 ```sh
 go vet ./...
 go test -race ./...    # -race needs cgo; on Windows without a C compiler, use go test ./...
-golangci-lint run      # or: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run
+golangci-lint run      # or: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run
 ```
 
 ## Conventions
