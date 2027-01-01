@@ -28,8 +28,9 @@ What a target backs up:
 - **`https://github.com/<owner>` for an organization:** every repository of it the token
   can see.
 - **`https://github.com/<owner>` for a user:** that user's own repositories. Private ones
-  are only listed for organizations; to back up your own private repositories, leave
-  `targets` empty.
+  are included only if the token belongs to that user; GitHub doesn't list them for
+  anyone else. To back up a private repository someone shared with you, name it as a
+  target.
 - **No targets:** every repository the token can access, as owner, collaborator or
   organization member.
 

@@ -179,6 +179,7 @@ func (github *GitHub) resolve(ctx context.Context, current target, add func(json
 	}
 	// Users and organizations list their repositories at different
 	// endpoints, and only the organization one includes private ones.
+	// resolveOwnAccount fills that gap for the token's own account.
 	var owner struct {
 		Type string `json:"type"`
 	}
@@ -188,7 +189,38 @@ func (github *GitHub) resolve(ctx context.Context, current target, add func(json
 	if owner.Type == "Organization" {
 		return github.api.each(ctx, apiURL+"/orgs/"+current.owner+"/repos?type=all", add)
 	}
-	return github.api.each(ctx, apiURL+"/users/"+current.owner+"/repos?type=owner", add)
+	if err := github.api.each(ctx, apiURL+"/users/"+current.owner+"/repos?type=owner", add); err != nil {
+		return err
+	}
+	return github.resolveOwnAccount(ctx, current.owner, add)
+}
+
+// resolveOwnAccount passes the repositories of user to add, including private
+// ones, if the token belongs to user. Otherwise it does nothing: private
+// repositories another user shared with the token's owner must be named.
+//
+// It comes on top of the public list instead of replacing it, because a
+// fine-grained token may only list the repositories it was created for.
+// Repositories in both lists are backed up once.
+func (github *GitHub) resolveOwnAccount(ctx context.Context, user string, add func(json.RawMessage) error) error {
+	if github.token == "" {
+		return nil
+	}
+	var account struct {
+		Login string `json:"login"`
+	}
+	if err := github.api.get(ctx, apiURL+"/user", &account); err != nil {
+		// Tokens of GitHub Apps, such as the one in GitHub Actions, don't
+		// belong to a user and get a 403 here.
+		if isStatus(err, http.StatusForbidden) {
+			return nil
+		}
+		return err
+	}
+	if !strings.EqualFold(account.Login, user) {
+		return nil
+	}
+	return github.api.each(ctx, apiURL+"/user/repos?affiliation=owner", add)
 }
 
 // kind is one list endpoint of a repository whose items are saved one file

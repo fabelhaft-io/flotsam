@@ -2,6 +2,7 @@ package github
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -250,14 +251,6 @@ func TestOwnerAndEverythingTargets(test *testing.T) {
 			},
 		},
 		{
-			name:    "user",
-			targets: []string{"https://github.com/acme"},
-			routes: map[string]route{
-				"/users/acme":                  {body: `{"type": "User"}`},
-				"/users/acme/repos?type=owner": {body: listing},
-			},
-		},
-		{
 			name: "everything the token can access",
 			routes: map[string]route{
 				"/user/repos?affiliation=owner,collaborator,organization_member": {body: listing},
@@ -273,6 +266,66 @@ func TestOwnerAndEverythingTargets(test *testing.T) {
 			}
 			if got := snapshot.Paths(); !slices.Equal(got, []string{"acme/tool/git.bundle", "acme/tool/repository.json"}) {
 				test.Errorf("paths = %v", got)
+			}
+			if warnings := snapshot.Warnings(); len(warnings) != 0 {
+				test.Errorf("warnings = %q, want none", warnings)
+			}
+		})
+	}
+}
+
+// TestUserTarget checks when a user's private repositories are included: only
+// if the token belongs to that user. The fake API fails the test on requests a
+// case doesn't list, such as asking for the account without a token.
+func TestUserTarget(test *testing.T) {
+	clone := gitRepository(test, false)
+	public := repositoryJSON(test, "acme/public", clone)
+	private := repositoryJSON(test, "acme/private", clone)
+	onlyPublic := []string{"acme/public/git.bundle", "acme/public/repository.json"}
+	tests := []struct {
+		name   string
+		token  string
+		routes map[string]route
+		want   []string
+	}{
+		{
+			name:  "token of the user",
+			token: "test-token",
+			routes: map[string]route{
+				// GitHub names are case-insensitive.
+				"/user":                         {body: `{"login": "Acme"}`},
+				"/user/repos?affiliation=owner": {body: "[" + private + "," + public + "]"},
+			},
+			want: append([]string{"acme/private/git.bundle", "acme/private/repository.json"}, onlyPublic...),
+		},
+		{
+			name:   "token of someone else",
+			token:  "test-token",
+			routes: map[string]route{"/user": {body: `{"login": "someone-else"}`}},
+			want:   onlyPublic,
+		},
+		{
+			name:   "token without a user",
+			token:  "test-token",
+			routes: map[string]route{"/user": {status: http.StatusForbidden, body: `{"message": "Resource not accessible by integration"}`}},
+			want:   onlyPublic,
+		},
+		{name: "no token", want: onlyPublic},
+	}
+	for _, testCase := range tests {
+		test.Run(testCase.name, func(test *testing.T) {
+			routes := map[string]route{
+				"/users/acme":                  {body: `{"type": "User"}`},
+				"/users/acme/repos?type=owner": {body: "[" + public + "]"},
+			}
+			maps.Copy(routes, testCase.routes)
+			fake := newFakeAPI(test, routes, "acme/public", "acme/private")
+			snapshot, err := providertest.Backup(test, spec, Config{Token: testCase.token, Targets: []string{"https://github.com/acme"}}, fake)
+			if err != nil {
+				test.Fatal(err)
+			}
+			if got := snapshot.Paths(); !slices.Equal(got, testCase.want) {
+				test.Errorf("paths = %v\nwant    %v", got, testCase.want)
 			}
 			if warnings := snapshot.Warnings(); len(warnings) != 0 {
 				test.Errorf("warnings = %q, want none", warnings)
