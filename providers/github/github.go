@@ -2,9 +2,9 @@
 // git bundles, and issues, pull requests, comments, releases, labels and
 // milestones as the JSON the API returns.
 //
-// Settings are a token and a list of targets. Without targets, everything the
-// token can access is backed up. README.md describes the token permissions and
-// the snapshot layout.
+// Settings are a token, a list of targets and whether to also save the current
+// files as a zip. Without targets, everything the token can access is backed up.
+// README.md describes the token permissions and the snapshot layout.
 package github
 
 import (
@@ -34,6 +34,7 @@ func init() {
 type Config struct {
 	Token   string   `setting:"token,secret"  help:"Personal access token; required without targets, optional for public repositories"`
 	Targets []string `setting:"targets"       help:"https://github.com/<owner> or https://github.com/<owner>/<repository> URLs (default: everything the token can access)"`
+	Files   bool     `setting:"files"         help:"Also save the files of each default branch as files.zip, to browse them without git"`
 }
 
 // apiURL is where every API request goes. GitHub Enterprise Server would
@@ -52,6 +53,7 @@ type target struct {
 type GitHub struct {
 	token   string
 	targets []target
+	files   bool
 	api     api
 	logger  *slog.Logger
 }
@@ -78,6 +80,7 @@ func New(configuration Config, environment provider.Env) (provider.Provider, err
 	return &GitHub{
 		token:   configuration.Token,
 		targets: targets,
+		files:   configuration.Files,
 		api:     api{client: environment.HTTPClient(), token: configuration.Token},
 		logger:  environment.Logger(),
 	}, nil
@@ -288,12 +291,16 @@ func (github *GitHub) backupRepository(ctx context.Context, snapshot provider.Sn
 	if err := snapshot.WriteJSON(ctx, name+"/repository.json", source.raw); err != nil {
 		return err
 	}
-	if err := github.bundle(ctx, snapshot, source.CloneURL, name+"/git.bundle"); err != nil {
+	var zipPath string
+	if github.files {
+		zipPath = name + "/files.zip"
+	}
+	if err := github.saveGit(ctx, snapshot, source.CloneURL, name+"/git.bundle", zipPath); err != nil {
 		snapshot.Warnf("%s: git: %v", name, err)
 	}
 	if source.HasWiki {
 		wikiURL := strings.TrimSuffix(source.CloneURL, ".git") + ".wiki.git"
-		if err := github.bundle(ctx, snapshot, wikiURL, name+"/wiki.bundle"); err != nil && !errors.Is(err, errNotFound) {
+		if err := github.saveGit(ctx, snapshot, wikiURL, name+"/wiki.bundle", ""); err != nil && !errors.Is(err, errNotFound) {
 			snapshot.Warnf("%s: wiki: %v", name, err)
 		}
 	}
