@@ -26,6 +26,9 @@ go.work.sum
 # Local backup output
 /backups/
 
+# Local folder for trying flotsam: config and backups
+/local/
+
 # Editors and OS
 .idea/
 .vscode/
