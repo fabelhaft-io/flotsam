@@ -44,7 +44,7 @@ go run ./cmd/flotsam providers
 ```
 
 golangci-lint isn't installed locally; run it with
-`go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run`, the version CI
+`go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run`, the version CI
 pins in `.github/workflows/ci.yml`.
 
 ## Layout
