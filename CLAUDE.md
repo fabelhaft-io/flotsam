@@ -102,6 +102,9 @@ stable. Everything else goes in `internal/`; `pkg/` may import `internal/` packa
   `Backup` only when the backup as a whole can't continue.
 - **Snapshots are append-only and self-describing.** The manifest is written last, so a
   snapshot without one is incomplete. Never change files in an existing snapshot.
+- **A run's log is not part of a snapshot.** It is a plain local file holding everything
+  `flotsam backup` prints to stderr, so there is one log output, not two. Providers log
+  progress through `environment.Logger()`, at most about one line per repository or project.
 - **No encryption, ever.** flotsam writes plain files and leaves encryption to the storage
   or the user. Don't add encryption features or options: a bug there could make backups
   undecryptable, and the project doesn't take that responsibility.

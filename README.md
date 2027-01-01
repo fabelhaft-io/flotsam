@@ -207,6 +207,20 @@ To build the name, the source name is upper-cased and `-` becomes `_`. Storage s
 use `FLOTSAM_STORAGE_<SETTING>`. Run `flotsam providers <name>` to see every setting a
 provider takes.
 
+### Logs
+
+Every `flotsam backup` also writes what it prints to stderr to a new log file, such as
+`logs/2026-10-21T19-00-00Z-123456789.log`. The `logs` directory is next to the config file,
+or in the current directory for quick backups. To use another one, set it at the top level
+of the config file, next to `storage` and `sources`:
+
+```json
+"logs": "/var/log/flotsam"
+```
+
+Secrets are removed from logs, but names, such as those of private repositories, are not.
+flotsam never deletes old log files.
+
 ### Snapshot layout
 
 A quick backup of `https://github.com/fabelhaft-io/flotsam` produces:

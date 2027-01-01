@@ -25,6 +25,7 @@ go.work.sum
 
 # Local backup output
 /backups/
+/logs/
 
 # Local folder for trying flotsam: config and backups
 /local/

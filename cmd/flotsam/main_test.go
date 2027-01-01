@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fabelhaft-io/flotsam/pkg/provider"
 )
@@ -72,9 +74,11 @@ type invocation struct {
 }
 
 // invoke runs the command with arguments and only the given environment
-// variables, so tests don't depend on the developer's real environment.
+// variables, so tests don't depend on the developer's real environment. It
+// runs in a new, empty current directory, where quick backups put their logs.
 func invoke(test *testing.T, environment map[string]string, arguments ...string) invocation {
 	test.Helper()
+	test.Chdir(test.TempDir())
 	var stdout, stderr bytes.Buffer
 	code := run(test.Context(), arguments, &stdout, &stderr, func(name string) (string, bool) {
 		value, found := environment[name]
@@ -94,6 +98,23 @@ func onlySnapshot(test *testing.T, directory, source string) string {
 		test.Fatalf("%d snapshots for %s, want 1", len(entries), source)
 	}
 	return filepath.Join(directory, source, entries[0].Name())
+}
+
+// onlyLog returns the content of the single log file in directory.
+func onlyLog(test *testing.T, directory string) string {
+	test.Helper()
+	paths, err := filepath.Glob(filepath.Join(directory, "*.log"))
+	if err != nil {
+		test.Fatal(err)
+	}
+	if len(paths) != 1 {
+		test.Fatalf("log files = %v, want 1", paths)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		test.Fatal(err)
+	}
+	return string(data)
 }
 
 // assertNoSecret fails the test if the token shows up in the output or in any
@@ -136,6 +157,17 @@ func TestQuickBackupThenVerify(test *testing.T) {
 		test.Errorf("backup output = %q, want a complete line with 3 files", backup.stdout)
 	}
 
+	// The log file holds exactly what was printed to stderr.
+	log := onlyLog(test, "logs")
+	if log != backup.stderr {
+		test.Errorf("log file = %q\nwant stderr: %q", log, backup.stderr)
+	}
+	for _, want := range []string{`msg="run started"`, "sources=fake storage=local", `msg="backup finished" source=fake`, `msg="run finished" complete=1 partial=0 failed=0`} {
+		if !strings.Contains(log, want) {
+			test.Errorf("log file = %q\nwant it to contain %q", log, want)
+		}
+	}
+
 	snapshot := onlySnapshot(test, directory, "fake")
 	verify := invoke(test, nil, "verify", snapshot)
 	if verify.code != exitSuccess || !strings.Contains(verify.stdout, "OK: all 3 files match") {
@@ -165,6 +197,13 @@ func TestConfigBackupWithWarnings(test *testing.T) {
 		test.Errorf("verify = %d, %q", verify.code, verify.stdout)
 	}
 	assertNoSecret(test, directory, backup, verify)
+
+	// The log is next to the config file, whatever the current directory is.
+	logs := filepath.Join(filepath.Dir(configPath), "logs")
+	if log := onlyLog(test, logs); !strings.Contains(log, "one item was skipped (token [redacted])") || !strings.Contains(log, "partial=1") {
+		test.Errorf("log file = %q, want the redacted warning and the partial result", log)
+	}
+	assertNoSecret(test, logs)
 }
 
 func TestMissingTokenFailsBeforeAnyBackup(test *testing.T) {
@@ -178,6 +217,58 @@ func TestMissingTokenFailsBeforeAnyBackup(test *testing.T) {
 	}
 	if entries, _ := os.ReadDir(directory); len(entries) != 0 {
 		test.Errorf("something was written: %v", entries)
+	}
+	if log := onlyLog(test, "logs"); !strings.Contains(log, "set FLOTSAM_FAKE_TOKEN") {
+		test.Errorf("log file = %q, want the error", log)
+	}
+}
+
+// TestBackupRunsWithoutLogFile checks that a log directory that can't be
+// created doesn't stop the backup or change its exit code.
+func TestBackupRunsWithoutLogFile(test *testing.T) {
+	directory := test.TempDir()
+	// A file where the log directory should be fails on every operating
+	// system and for every user, unlike missing permissions.
+	if err := os.WriteFile(filepath.Join(directory, "logs"), nil, 0o600); err != nil {
+		test.Fatal(err)
+	}
+	configPath := filepath.Join(directory, "flotsam.json")
+	content := `{"storage": {"type": "local", "settings": {"path": "backups"}}, "sources": [{"name": "fake", "provider": "fake"}]}`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	backup := invoke(test, map[string]string{"FLOTSAM_FAKE_TOKEN": fakeToken}, "backup", "-c", configPath)
+	if backup.code != exitSuccess || !strings.Contains(backup.stderr, "can't create a log file") {
+		test.Errorf("backup = %d, %q; want success and a warning about the log file", backup.code, backup.stderr)
+	}
+}
+
+func TestCreateLogFile(test *testing.T) {
+	directory := filepath.Join(test.TempDir(), "new", "logs")
+	started := time.Date(2026, 10, 21, 19, 0, 0, 0, time.UTC)
+	// Two runs in the same second get a file each.
+	for range 2 {
+		file, err := createLogFile(directory, started)
+		if err != nil {
+			test.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			test.Fatal(err)
+		}
+		if name := filepath.Base(file.Name()); !strings.HasPrefix(name, "2026-10-21T19-00-00Z-") {
+			test.Errorf("name = %q, want it to start with the time", name)
+		}
+		information, err := os.Stat(file.Name())
+		if err != nil {
+			test.Fatal(err)
+		}
+		// Windows has no such permission bits.
+		if runtime.GOOS != "windows" && information.Mode().Perm() != 0o600 {
+			test.Errorf("permissions = %v, want only the owner to have access", information.Mode())
+		}
+	}
+	if paths, _ := filepath.Glob(filepath.Join(directory, "*.log")); len(paths) != 2 {
+		test.Errorf("log files = %v, want 2", paths)
 	}
 }
 

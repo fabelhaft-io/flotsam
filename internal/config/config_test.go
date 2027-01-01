@@ -103,6 +103,38 @@ func TestRelativeStoragePathIsRelativeToTheConfigFile(test *testing.T) {
 	}
 }
 
+func TestLogs(test *testing.T) {
+	absolute := test.TempDir()
+	tests := []struct {
+		name string
+		logs string
+		want string
+	}{
+		{name: "default", logs: "", want: filepath.Join("etc", "logs")},
+		{name: "relative to the config file", logs: "output/logs", want: filepath.Join("etc", "output", "logs")},
+		{name: "absolute", logs: absolute, want: absolute},
+	}
+	for _, testCase := range tests {
+		test.Run(testCase.name, func(test *testing.T) {
+			logs, err := json.Marshal(testCase.logs)
+			if err != nil {
+				test.Fatal(err)
+			}
+			file, err := config.Parse([]byte(`{"logs": `+string(logs)+`, "storage": {"type": "local"}, "sources": [{"name": "x", "provider": "fake"}]}`), "etc")
+			if err != nil {
+				test.Fatal(err)
+			}
+			configuration, err := file.Resolve(config.Options{})
+			if err != nil {
+				test.Fatal(err)
+			}
+			if configuration.Logs != testCase.want {
+				test.Errorf("Logs = %q, want %q", configuration.Logs, testCase.want)
+			}
+		})
+	}
+}
+
 func TestResolveOnlyReturnsTheSelectedSource(test *testing.T) {
 	configuration, err := resolve(test, `{
 		"storage": {"type": "local", "settings": {"path": "backups"}},
@@ -212,6 +244,9 @@ func TestFromArguments(test *testing.T) {
 	}
 	if configuration.Storage.Info.Name != config.LocalStorage || storagePath(test, configuration) != "out" {
 		test.Errorf("storage = %+v", configuration.Storage)
+	}
+	if configuration.Logs != "logs" {
+		test.Errorf("Logs = %q, want logs in the current directory", configuration.Logs)
 	}
 }
 

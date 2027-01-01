@@ -44,6 +44,7 @@ func (github *GitHub) bundle(ctx context.Context, snapshot provider.Snapshot, cl
 		return err
 	}
 	if references.Len() == 0 {
+		github.logger.Info("repository has no commits, so there is no bundle", "path", path)
 		return nil
 	}
 
