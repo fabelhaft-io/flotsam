@@ -122,7 +122,11 @@ func (github *GitHub) Backup(ctx context.Context, snapshot provider.Snapshot) er
 	if err != nil {
 		return err
 	}
-	for _, current := range repositories {
+	github.logger.Info("repositories found", "count", len(repositories))
+	for index, current := range repositories {
+		// Logged before rather than after the work, so the last line of a
+		// stuck or killed backup names the repository it was working on.
+		github.logger.Info("backing up repository", "repository", current.FullName, "number", index+1, "of", len(repositories))
 		if err := github.backupRepository(ctx, snapshot, current); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

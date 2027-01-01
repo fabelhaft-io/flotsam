@@ -33,10 +33,10 @@ import (
 	"github.com/fabelhaft-io/flotsam/pkg/storage"
 )
 
-// timestampLayout names snapshots. It has no colons, which Windows doesn't
+// TimestampLayout names snapshots and log files. It has no colons, which Windows doesn't
 // allow in file names. It sorts chronologically as text, so the newest
 // snapshot is simply the last one in a listing.
-const timestampLayout = "2006-01-02T15-04-05Z"
+const TimestampLayout = "2006-01-02T15-04-05Z"
 
 // Status is the outcome of one source's backup. It extends manifest.Status
 // with StatusFailed, which never appears in a manifest because failed backups
@@ -151,7 +151,7 @@ func (engine *Engine) prepare(source config.Source) (preparedSource, error) {
 // backup runs one source into a new snapshot and writes its manifest.
 func (engine *Engine) backup(ctx context.Context, prepared preparedSource) Result {
 	started := engine.now().UTC()
-	snapshotKey := prepared.source.Name + "/" + started.Format(timestampLayout)
+	snapshotKey := prepared.source.Name + "/" + started.Format(TimestampLayout)
 	result := Result{Source: prepared.source.Name, Snapshot: snapshotKey}
 	logger := prepared.logger.With("snapshot", snapshotKey)
 	// fail records a failure. The snapshot keeps the files written so far, for

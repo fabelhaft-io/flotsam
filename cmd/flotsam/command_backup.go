@@ -3,12 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/fabelhaft-io/flotsam/internal/config"
 	"github.com/fabelhaft-io/flotsam/internal/engine"
+	"github.com/fabelhaft-io/flotsam/internal/redaction"
+	"github.com/fabelhaft-io/flotsam/pkg/setting"
 	"github.com/fabelhaft-io/flotsam/pkg/storage"
 )
 
@@ -71,13 +77,49 @@ func (command *cli) backup(ctx context.Context, arguments []string) int {
 		return command.fail(err)
 	}
 
+	return command.runBackup(ctx, configuration, configPath)
+}
+
+// runBackup backs up the sources of a checked configuration and logs the run.
+// configPath is only logged; it is empty for quick backups.
+func (command *cli) runBackup(ctx context.Context, configuration *config.Config, configPath string) int {
+	started := time.Now()
+	logFile, logError := createLogFile(configuration.Logs, started)
+	logPath := "none"
+	if logError == nil {
+		defer func() { _ = logFile.Close() }()
+		logPath = logFile.Name()
+		// From here on, everything printed to stderr also goes to the file,
+		// including errors that aren't log records. Stderr comes first, so a
+		// full disk can't silence the terminal.
+		command.stderr = io.MultiWriter(command.stderr, logFile)
+	}
+
+	// The engine redacts what each source logs, but this function's own
+	// lines and storage errors don't pass through it. Log files are kept and
+	// attached to bug reports, so nothing may reach them unredacted.
+	secrets := setting.SecretValues(configuration.Storage.Info.Settings, configuration.Storage.Input)
+	var names []string
+	for _, source := range configuration.Sources {
+		names = append(names, source.Name)
+		secrets = append(secrets, setting.SecretValues(source.Provider.Settings, source.Input)...)
+	}
+	redactor := redaction.New(secrets...)
+	logger := slog.New(redactor.Handler(slog.NewTextHandler(command.stderr, nil)))
+	if logError != nil {
+		// A missing log is a smaller problem than a missing backup.
+		logger.Warn("can't create a log file, continuing without one", "error", logError)
+	}
+	logger.Info("run started", "version", resolveVersion(), "config", configPath,
+		"sources", strings.Join(names, ","), "storage", configuration.Storage.Info.Name, "log", logPath)
+
 	store, err := configuration.Storage.Info.New(configuration.Storage.Input)
 	if err != nil {
-		return command.fail(err)
+		return command.fail(redactor.Error(err))
 	}
 	runner := &engine.Engine{
 		Storage: store,
-		Logger:  slog.New(slog.NewTextHandler(command.stderr, nil)),
+		Logger:  logger,
 		Version: resolveVersion(),
 		Now:     time.Now,
 	}
@@ -85,7 +127,35 @@ func (command *cli) backup(ctx context.Context, arguments []string) int {
 	if err != nil {
 		return command.fail(err)
 	}
+	count := make(map[engine.Status]int)
+	for _, result := range results {
+		count[result.Status]++
+	}
+	logger.Info("run finished",
+		"complete", count[engine.StatusComplete],
+		"partial", count[engine.StatusPartial],
+		"failed", count[engine.StatusFailed],
+		"duration", time.Since(started).Round(time.Millisecond),
+		"log", logPath,
+	)
 	return command.printResults(store, results)
+}
+
+// createLogFile creates the log file of a run that started at started.
+//
+// It is a plain local file rather than part of a snapshot or the storage: a
+// run can have several snapshots, their manifests are written before the run
+// ends, and storage only keeps files that were closed properly, so the log of
+// a crashed run would be lost.
+func createLogFile(directory string, started time.Time) (*os.File, error) {
+	// Logs name private repositories, so only the owner may read them, as
+	// with backups. CreateTemp already creates files that way.
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return nil, err
+	}
+	// The random part keeps two runs started in the same second apart, such
+	// as two cron jobs for different sources.
+	return os.CreateTemp(filepath.Clean(directory), started.UTC().Format(engine.TimestampLayout)+"-*.log")
 }
 
 // printResults prints one line per source and returns exitFailure unless

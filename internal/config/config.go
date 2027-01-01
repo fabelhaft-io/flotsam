@@ -36,11 +36,17 @@ const (
 	// localPathSetting is the setting of local storage that names its
 	// directory.
 	localPathSetting = "path"
+	// defaultLogs is the log directory if the config file doesn't name one,
+	// and for quick backups.
+	defaultLogs = "logs"
 )
 
 // File is the structure of the config file. Settings stay raw JSON here,
 // because their types are only known once the provider is looked up.
 type File struct {
+	// Logs is the directory for log files, one per run. It can be changed
+	// because the config file may be somewhere read-only, such as /etc.
+	Logs    string          `json:"logs"`
 	Storage *StorageSection `json:"storage"`
 	Sources []SourceSection `json:"sources"`
 }
@@ -60,6 +66,8 @@ type SourceSection struct {
 
 // Config is a checked configuration, ready to run.
 type Config struct {
+	// Logs is the directory to write the run's log file to.
+	Logs    string
 	Storage Storage
 	Sources []Source
 }
@@ -102,9 +110,9 @@ func Load(path string) (*File, error) {
 // "source" instead of "sources" doesn't silently produce an empty config.
 // Parse only checks the structure; Resolve checks the content.
 //
-// directory is the directory of the config file. A relative path of local
-// storage is resolved against it, so scheduled backups land in the same place
-// whatever directory cron or systemd starts flotsam in.
+// directory is the directory of the config file. The log directory and a
+// relative path of local storage are resolved against it, so scheduled backups
+// land in the same place whatever directory cron or systemd starts flotsam in.
 func Parse(data []byte, directory string) (*File, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -117,6 +125,12 @@ func Parse(data []byte, directory string) (*File, error) {
 	}
 	if err := file.resolveLocalPath(directory); err != nil {
 		return nil, err
+	}
+	if file.Logs == "" {
+		file.Logs = defaultLogs
+	}
+	if !filepath.IsAbs(file.Logs) {
+		file.Logs = filepath.Join(directory, file.Logs)
 	}
 	return &file, nil
 }
@@ -214,7 +228,7 @@ func (file *File) Resolve(options Options) (*Config, error) {
 		return nil, err
 	}
 
-	config := &Config{Storage: Storage{Info: storageInfo, Input: setting.Input{
+	config := &Config{Logs: file.Logs, Storage: Storage{Info: storageInfo, Input: setting.Input{
 		Label:             "storage",
 		File:              file.Storage.Settings,
 		EnvironmentPrefix: setting.StorageEnvironmentPrefix,
@@ -238,7 +252,7 @@ func (file *File) Resolve(options Options) (*Config, error) {
 // provider name, which backs up everything its credentials can access, or a
 // URL whose host picks the provider. URLs of the same provider become the
 // targets of one source, named after the provider. Backups go to local
-// storage in outputDirectory.
+// storage in outputDirectory, and logs to the current directory.
 func FromArguments(arguments []string, outputDirectory string) (*File, error) {
 	if len(arguments) == 0 {
 		return nil, errors.New("name a provider or a URL to back up")
@@ -289,7 +303,7 @@ func FromArguments(arguments []string, outputDirectory string) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	file := &File{Storage: &StorageSection{Type: LocalStorage, Settings: map[string]json.RawMessage{localPathSetting: path}}}
+	file := &File{Logs: defaultLogs, Storage: &StorageSection{Type: LocalStorage, Settings: map[string]json.RawMessage{localPathSetting: path}}}
 	for _, source := range sources {
 		// "Everything" plus some URLs is contradictory. Guessing either way
 		// could back up far more or far less than intended.
