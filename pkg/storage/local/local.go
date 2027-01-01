@@ -128,7 +128,7 @@ func (store *Storage) Create(ctx context.Context, key string) (io.WriteCloser, e
 		_ = root.Close()
 		return nil, err
 	}
-	return &fileWriter{root: root, file: file, key: key, temporaryName: temporaryName, finalName: name}, nil
+	return &fileWriter{ctx: ctx, root: root, file: file, key: key, temporaryName: temporaryName, finalName: name}, nil
 }
 
 // Open implements storage.Storage.
@@ -221,6 +221,8 @@ func isTemporary(name string) bool {
 // fileWriter writes one key to its temporary file and moves it into place on
 // Close.
 type fileWriter struct {
+	// ctx is kept because canceling it before Close discards the file.
+	ctx context.Context
 	// root stays open until Close, since the rename goes through it.
 	root          *os.Root
 	file          *os.File
@@ -259,6 +261,9 @@ func (writer *fileWriter) Close() error {
 	err := errors.Join(writer.file.Sync(), writer.file.Close())
 	if err == nil && writer.failed {
 		err = errors.New("an earlier write failed")
+	}
+	if err == nil {
+		err = writer.ctx.Err()
 	}
 	if err != nil {
 		_ = writer.root.Remove(writer.temporaryName)

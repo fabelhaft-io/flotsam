@@ -94,13 +94,17 @@ func (github *GitHub) saveGit(ctx context.Context, snapshot provider.Snapshot, c
 	return nil
 }
 
-// writeGitOutput runs git and streams what it prints into the snapshot.
+// writeGitOutput runs git and streams what it prints into the snapshot. If git
+// fails, the file is discarded, because it may be cut off in the middle.
 func writeGitOutput(ctx context.Context, snapshot provider.Snapshot, path string, environment []string, arguments ...string) error {
-	writer, err := snapshot.Create(ctx, path)
+	fileContext, discard := context.WithCancel(ctx)
+	defer discard()
+	writer, err := snapshot.Create(fileContext, path)
 	if err != nil {
 		return err
 	}
 	if err := runGit(ctx, environment, writer, arguments...); err != nil {
+		discard()
 		_ = writer.Close()
 		return err
 	}

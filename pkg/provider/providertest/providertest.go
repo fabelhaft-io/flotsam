@@ -110,12 +110,14 @@ func (memory *memory) Create(ctx context.Context, key string) (io.WriteCloser, e
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &memoryWriter{memory: memory, key: key}, nil
+	return &memoryWriter{ctx: ctx, memory: memory, key: key}, nil
 }
 
 // memoryWriter collects one file and stores it on Close, so files still being
 // written aren't visible, just as with real storage.
 type memoryWriter struct {
+	// ctx is kept because canceling it before Close discards the file.
+	ctx    context.Context
 	memory *memory
 	key    string
 	buffer bytes.Buffer
@@ -126,8 +128,11 @@ func (writer *memoryWriter) Write(data []byte) (int, error) {
 	return writer.buffer.Write(data)
 }
 
-// Close stores the file.
+// Close stores the file, unless its context was canceled.
 func (writer *memoryWriter) Close() error {
+	if err := writer.ctx.Err(); err != nil {
+		return err
+	}
 	writer.memory.mutex.Lock()
 	defer writer.memory.mutex.Unlock()
 	writer.memory.files[writer.key] = writer.buffer.Bytes()

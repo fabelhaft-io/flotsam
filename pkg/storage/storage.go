@@ -38,8 +38,8 @@ import (
 type Storage interface {
 	// Create opens key for writing. The data becomes visible to Open and
 	// List only after Close returns nil, so nobody ever sees half a file and
-	// takes it for the whole thing. If a Write fails, Close discards the data
-	// and returns an error. Create returns an error wrapping fs.ErrExist if
+	// takes it for the whole thing. If a Write failed or ctx is canceled,
+	// Close discards the data and returns an error. Create returns an error wrapping fs.ErrExist if
 	// key already exists, because snapshots are never changed once written.
 	//
 	// Create only checks keys that are already stored. Callers must not open
