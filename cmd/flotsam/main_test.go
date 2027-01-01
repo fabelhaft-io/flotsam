@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fabelhaft-io/flotsam/internal/config"
 	"github.com/fabelhaft-io/flotsam/pkg/provider"
+	"github.com/fabelhaft-io/flotsam/pkg/provider/providertest"
 )
 
 const fakeToken = "fake-secret-token"
@@ -269,6 +272,26 @@ func TestCreateLogFile(test *testing.T) {
 	}
 	if paths, _ := filepath.Glob(filepath.Join(directory, "*.log")); len(paths) != 2 {
 		test.Errorf("log files = %v, want 2", paths)
+	}
+}
+
+// TestExampleConfig checks that flotsam.example.json only uses providers and
+// settings that exist, since it is the first config most people try.
+func TestExampleConfig(test *testing.T) {
+	file, err := config.Load(filepath.Join("..", "..", "flotsam.example.json"))
+	if err != nil {
+		test.Fatal(err)
+	}
+	configuration, err := file.Resolve(config.Options{LookupEnvironment: func(name string) (string, bool) {
+		return fakeToken, strings.HasSuffix(name, "_TOKEN")
+	}})
+	if err != nil {
+		test.Fatal(err)
+	}
+	for _, source := range configuration.Sources {
+		if _, err := source.Provider.New(source.Input, providertest.NewEnv(test, http.NotFoundHandler())); err != nil {
+			test.Error(err)
+		}
 	}
 }
 

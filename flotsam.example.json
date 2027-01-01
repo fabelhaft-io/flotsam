@@ -8,17 +8,12 @@
       "name": "work-github",
       "provider": "github",
       "settings": {
-        "targets": ["https://github.com/<your-org>", "https://github.com/<other-owner>/<repository>"],
-        "skip_forks": true
+        "targets": ["https://github.com/<your-org>", "https://github.com/<other-owner>/<repository>"]
       }
     },
     {
-      "name": "work-jira",
-      "provider": "jira",
-      "settings": {
-        "url": "https://<your-site>.atlassian.net",
-        "email": "<you@example.com>"
-      }
+      "name": "private-github",
+      "provider": "github"
     }
   ]
 }

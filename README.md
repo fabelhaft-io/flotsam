@@ -176,12 +176,8 @@ writes to the same place whatever directory it starts in.
       }
     },
     {
-      "name": "work-jira",
-      "provider": "jira",
-      "settings": {
-        "url": "https://<your-site>.atlassian.net",
-        "email": "<you@example.com>"
-      }
+      "name": "private-github",
+      "provider": "github"
     }
   ]
 }
@@ -190,8 +186,8 @@ writes to the same place whatever directory it starts in.
 Source names are your own labels. They name the snapshot folder and the environment
 variables for that source, so pick something that says what is backed up.
 
-Most providers take `targets`, a list of URLs to back up. Leave it out to back up
-everything the token can access.
+Most providers take `targets`, a list of URLs to back up. Leave it out, as in
+`private-github` above, to back up everything the token can access.
 
 Every setting can also be set with an environment variable named
 `FLOTSAM_<SOURCE>_<SETTING>`, and the environment variable wins over the file. Secrets
@@ -200,7 +196,7 @@ file is rejected.
 
 ```sh
 export FLOTSAM_WORK_GITHUB_TOKEN=github_pat_...
-export FLOTSAM_WORK_JIRA_TOKEN=...
+export FLOTSAM_PRIVATE_GITHUB_TOKEN=github_pat_...
 ```
 
 To build the name, the source name is upper-cased and `-` becomes `_`. Storage settings
