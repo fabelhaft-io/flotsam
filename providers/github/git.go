@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/fabelhaft-io/flotsam/pkg/provider"
@@ -20,14 +22,23 @@ import (
 // wiki turned on, whether it has pages or not.
 var errNotFound = errors.New("repository not found")
 
-// bundle mirrors the repository at cloneURL and writes it to path as a git
-// bundle: one file holding every branch and tag, which `git clone` reads
-// directly. A repository without any commits can't be bundled and is skipped.
+// zipAttributes makes the zip hold exactly the files git stores. By default,
+// git archive follows the .gitattributes of the repository, which can leave
+// files out without any message (export-ignore), change their contents
+// (export-subst, text, eol, ident, working-tree-encoding) or run a command from
+// the user's git configuration (filter).
+const zipAttributes = "* -export-ignore -export-subst -filter -text -eol -ident -working-tree-encoding\n"
+
+// saveGit mirrors the repository at cloneURL and writes it to bundlePath as a
+// git bundle: one file holding every branch and tag, which `git clone` reads
+// directly. Unless zipPath is empty, it also writes the files of the default
+// branch there, from the same clone, so both always match. A repository
+// without any commits has neither and is skipped.
 //
 // The clone goes to a temporary directory that is removed afterwards. The
-// bundle is streamed into the snapshot, so large repositories never have to
+// files are streamed into the snapshot, so large repositories never have to
 // fit in memory.
-func (github *GitHub) bundle(ctx context.Context, snapshot provider.Snapshot, cloneURL, path string) error {
+func (github *GitHub) saveGit(ctx context.Context, snapshot provider.Snapshot, cloneURL, bundlePath, zipPath string) error {
 	directory, err := os.MkdirTemp("", "flotsam-git-")
 	if err != nil {
 		return err
@@ -44,15 +55,52 @@ func (github *GitHub) bundle(ctx context.Context, snapshot provider.Snapshot, cl
 		return err
 	}
 	if references.Len() == 0 {
-		github.logger.Info("repository has no commits, so there is no bundle", "path", path)
+		github.logger.Info("repository has no commits, so there is no bundle", "path", bundlePath)
+		return nil
+	}
+	if err := writeGitOutput(ctx, snapshot, bundlePath, environment, "-C", directory, "bundle", "create", "--quiet", "-", "--all"); err != nil {
+		return err
+	}
+	if zipPath == "" {
 		return nil
 	}
 
+	// HEAD of a mirror is the default branch. It can name a branch that
+	// doesn't exist, for example after it was deleted. Then there are no files
+	// to save, and the bundle has the other branches, so nothing is missing.
+	var exit *exec.ExitError
+	err = runGit(ctx, environment, nil, "-C", directory, "rev-parse", "--verify", "--quiet", "HEAD")
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		github.logger.Info("the default branch doesn't exist, so there is no zip", "path", zipPath)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Attributes in this file win over the repository's own. Git only creates
+	// the directory if the user's clone template has it.
+	if err := os.MkdirAll(filepath.Join(directory, "info"), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(directory, "info", "attributes"), []byte(zipAttributes), 0o600); err != nil {
+		return err
+	}
+	// Everything goes into one folder named after the repository, so
+	// unpacking several zips in one place doesn't mix their files.
+	prefix := path.Base(path.Dir(zipPath)) + "/"
+	if err := writeGitOutput(ctx, snapshot, zipPath, environment, "-C", directory, "archive", "--format=zip", "--prefix="+prefix, "HEAD"); err != nil {
+		return fmt.Errorf("zip: %w", err)
+	}
+	return nil
+}
+
+// writeGitOutput runs git and streams what it prints into the snapshot.
+func writeGitOutput(ctx context.Context, snapshot provider.Snapshot, path string, environment []string, arguments ...string) error {
 	writer, err := snapshot.Create(ctx, path)
 	if err != nil {
 		return err
 	}
-	if err := runGit(ctx, environment, writer, "-C", directory, "bundle", "create", "--quiet", "-", "--all"); err != nil {
+	if err := runGit(ctx, environment, writer, arguments...); err != nil {
 		_ = writer.Close()
 		return err
 	}

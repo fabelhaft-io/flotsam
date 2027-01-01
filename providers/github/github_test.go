@@ -1,7 +1,10 @@
 package github
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/url"
@@ -96,12 +99,25 @@ func gitRepository(test *testing.T, empty bool) string {
 	directory := test.TempDir()
 	runGitForTest(test, directory, "init", "--quiet")
 	if !empty {
-		// Explicit settings, so the developer's git config (signing, hooks)
-		// can't break the test.
-		runGitForTest(test, directory, "-c", "user.name=test", "-c", "user.email=test@example.com",
-			"-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "first")
+		commitFiles(test, directory, nil)
 	}
 	return directory
+}
+
+// commitFiles writes files, keyed by name, to the git repository in directory
+// and commits them. Without files, it makes an empty commit.
+func commitFiles(test *testing.T, directory string, files map[string]string) {
+	test.Helper()
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+			test.Fatal(err)
+		}
+	}
+	// Explicit settings, so the developer's git config (signing, hooks, line
+	// endings) can't break the test.
+	runGitForTest(test, directory, "-c", "core.autocrlf=false", "add", "--all")
+	runGitForTest(test, directory, "-c", "user.name=test", "-c", "user.email=test@example.com",
+		"-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "test")
 }
 
 // runGitForTest runs git in directory and fails the test on any error.
@@ -214,7 +230,7 @@ func TestDisabledIssuesAndEmptyRepositoryAreNotWarnings(test *testing.T) {
 		"/repos/acme/new/issues/comments":  gone,
 	}, "acme/new")
 
-	snapshot, err := providertest.Backup(test, spec, Config{Targets: []string{"https://github.com/acme/new"}}, fake)
+	snapshot, err := providertest.Backup(test, spec, Config{Targets: []string{"https://github.com/acme/new"}, Files: true}, fake)
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -229,6 +245,71 @@ func TestDisabledIssuesAndEmptyRepositoryAreNotWarnings(test *testing.T) {
 		if header != "" {
 			test.Errorf("Authorization = %q without a token", header)
 		}
+	}
+}
+
+// TestFilesZip checks that the zip holds exactly the files of the default
+// branch, even if the repository's attributes ask git to hide or change some.
+func TestFilesZip(test *testing.T) {
+	files := map[string]string{
+		".gitattributes": "hidden.txt export-ignore\nversion.txt export-subst\nlines.txt text eol=crlf\n",
+		"hidden.txt":     "hidden",
+		"version.txt":    "$Format:%H$",
+		"lines.txt":      "one\ntwo\n",
+	}
+	clone := gitRepository(test, true)
+	commitFiles(test, clone, files)
+	// A file on another branch must not end up in the zip.
+	main := strings.TrimSpace(runGitForTest(test, clone, "symbolic-ref", "--short", "HEAD"))
+	runGitForTest(test, clone, "checkout", "--quiet", "-b", "other")
+	commitFiles(test, clone, map[string]string{"other.txt": "other"})
+	runGitForTest(test, clone, "symbolic-ref", "HEAD", "refs/heads/"+main)
+
+	fake := newFakeAPI(test, map[string]route{"/repos/acme/tool": {body: repositoryJSON(test, "acme/tool", clone)}}, "acme/tool")
+	snapshot, err := providertest.Backup(test, spec, Config{Targets: []string{"https://github.com/acme/tool"}, Files: true}, fake)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if got, want := snapshot.Paths(), []string{"acme/tool/files.zip", "acme/tool/git.bundle", "acme/tool/repository.json"}; !slices.Equal(got, want) {
+		test.Fatalf("paths = %v\nwant    %v\nwarnings: %q", got, want, snapshot.Warnings())
+	}
+
+	data, _ := snapshot.File("acme/tool/files.zip")
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		test.Fatal(err)
+	}
+	got := make(map[string]string)
+	for _, entry := range archive.File {
+		if entry.FileInfo().IsDir() {
+			continue
+		}
+		content, err := fs.ReadFile(archive, entry.Name)
+		if err != nil {
+			test.Fatal(err)
+		}
+		got[strings.TrimPrefix(entry.Name, "tool/")] = string(content)
+	}
+	if !maps.Equal(got, files) {
+		test.Errorf("files = %q\nwant    %q", got, files)
+	}
+}
+
+// TestFilesZipWithoutDefaultBranch checks that a missing default branch is not
+// a problem: the bundle still has every branch there is.
+func TestFilesZipWithoutDefaultBranch(test *testing.T) {
+	clone := gitRepository(test, false)
+	runGitForTest(test, clone, "symbolic-ref", "HEAD", "refs/heads/deleted")
+	fake := newFakeAPI(test, map[string]route{"/repos/acme/tool": {body: repositoryJSON(test, "acme/tool", clone)}}, "acme/tool")
+	snapshot, err := providertest.Backup(test, spec, Config{Targets: []string{"https://github.com/acme/tool"}, Files: true}, fake)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if got := snapshot.Paths(); !slices.Equal(got, []string{"acme/tool/git.bundle", "acme/tool/repository.json"}) {
+		test.Errorf("paths = %v, want a bundle and no zip", got)
+	}
+	if warnings := snapshot.Warnings(); len(warnings) != 0 {
+		test.Errorf("warnings = %q, want none", warnings)
 	}
 }
 

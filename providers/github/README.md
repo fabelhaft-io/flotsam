@@ -18,6 +18,7 @@ flotsam backup github                                    # everything the token 
 |-----------|----------------------------|-------------|
 | `token`   | `FLOTSAM_<SOURCE>_TOKEN`   | Secret. Required without `targets`; optional for public repositories |
 | `targets` | `FLOTSAM_<SOURCE>_TARGETS` | `https://github.com/<owner>` or `https://github.com/<owner>/<repository>` URLs. Empty means everything the token can access |
+| `files`   | `FLOTSAM_<SOURCE>_FILES`   | `true` also saves the current files as `files.zip`, to browse them without git. Off by default, because the bundle already has them |
 
 Quick backups use the source name `github`, so their variables are `FLOTSAM_GITHUB_TOKEN`
 and `FLOTSAM_GITHUB_TARGETS`.
@@ -67,6 +68,7 @@ end with a classic token; please report anything a fine-grained token is missing
 <owner>/<repository>/
 ├── repository.json                     # the repository as the API returns it
 ├── git.bundle                          # every branch and tag; `git clone git.bundle` restores it
+├── files.zip                           # only with `files`: the default branch, without history
 ├── wiki.bundle                         # only if the wiki has pages
 ├── issues/42.json                      # issues *and* pull requests (GitHub treats both as issues)
 ├── issues/42/comments/<id>.json        # conversation comments, on issues and pull requests
@@ -77,14 +79,21 @@ end with a classic token; please report anything a fine-grained token is missing
 └── milestones/<number>.json
 ```
 
-A repository without any commits has no `git.bundle`. Disabled features, such as issues in
-a repository with issues turned off, are skipped without a warning, since nothing is
-missing.
+A repository without any commits has no `git.bundle` and no `files.zip`. Disabled
+features, such as issues in a repository with issues turned off, are skipped without a
+warning, since nothing is missing.
+
+`files.zip` is for reading, not for restoring: `git.bundle` is the complete copy. The zip
+holds every file exactly as git stores it, even those the repository excludes from GitHub's
+own downloads. `unzip -z files.zip` shows the commit it was made from. Submodules are empty
+directories, and file names that Windows doesn't allow may fail to unpack there.
 
 ## Known gaps
 
 Not backed up yet:
 
+- large files stored with Git LFS: the bundle and `files.zip` only have the small pointer
+  files that stand in for them
 - pull request reviews (approvals and their summary texts)
 - release assets (the uploaded files; release notes are backed up)
 - Discussions, Projects, Actions and their logs, gists
