@@ -313,6 +313,31 @@ func TestFilesZipWithoutDefaultBranch(test *testing.T) {
 	}
 }
 
+// TestIncompleteBundleIsDiscarded checks that a bundle git couldn't finish
+// isn't kept: it would get a checksum in the manifest and look intact.
+func TestIncompleteBundleIsDiscarded(test *testing.T) {
+	clone := gitRepository(test, true)
+	commitFiles(test, clone, map[string]string{"file.txt": "content"})
+	// Without this object, cloning a local path still works, but bundling
+	// fails after git has already written the start of the bundle.
+	object := strings.TrimSpace(runGitForTest(test, clone, "rev-parse", "HEAD:file.txt"))
+	if err := os.Remove(filepath.Join(clone, ".git", "objects", object[:2], object[2:])); err != nil {
+		test.Fatal(err)
+	}
+
+	fake := newFakeAPI(test, map[string]route{"/repos/acme/tool": {body: repositoryJSON(test, "acme/tool", clone)}}, "acme/tool")
+	snapshot, err := providertest.Backup(test, spec, Config{Targets: []string{"https://github.com/acme/tool"}}, fake)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if got := snapshot.Paths(); !slices.Equal(got, []string{"acme/tool/repository.json"}) {
+		test.Errorf("paths = %v, want no bundle", got)
+	}
+	if warnings := snapshot.Warnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "acme/tool: git:") {
+		test.Errorf("warnings = %q, want one about git", warnings)
+	}
+}
+
 func TestOwnerAndEverythingTargets(test *testing.T) {
 	clone := gitRepository(test, false)
 	listing := "[" + repositoryJSON(test, "acme/tool", clone) + "]"

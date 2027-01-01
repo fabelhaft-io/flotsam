@@ -79,6 +79,10 @@ type Snapshot interface {
 	// Create opens path for streaming large data, such as a git bundle, so it
 	// never has to fit in memory. The file is only part of the snapshot once
 	// Close returns nil, and every writer must be closed before Backup returns.
+	//
+	// To give up on a file whose data turns out to be incomplete, cancel ctx
+	// before calling Close. The file is then discarded instead of ending up in
+	// the backup, where it would look intact.
 	Create(ctx context.Context, path string) (io.WriteCloser, error)
 	// Warnf records a problem that didn't stop the backup, such as one
 	// inaccessible repository. The snapshot is then marked partial, and the

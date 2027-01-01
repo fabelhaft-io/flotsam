@@ -64,6 +64,29 @@ func Run(test *testing.T, newStorage func(test *testing.T) storage.Storage) {
 		}
 	})
 
+	// Providers give up on a file, such as the output of a git command that
+	// failed halfway, by canceling its context. If Close kept it anyway, the
+	// backup would hold an incomplete file that looks like a real one.
+	test.Run("canceling before Close discards the data", func(test *testing.T) {
+		store := newStorage(test)
+		ctx, cancel := context.WithCancel(test.Context())
+		defer cancel()
+		writer, err := store.Create(ctx, "incomplete.bin")
+		if err != nil {
+			test.Fatal(err)
+		}
+		if _, err := writer.Write([]byte("partial")); err != nil {
+			test.Fatal(err)
+		}
+		cancel()
+		if err := writer.Close(); err == nil {
+			test.Error("Close() after canceling succeeded, want an error")
+		}
+		if keys := list(test, store, ""); len(keys) != 0 {
+			test.Errorf("List() = %v, want nothing", keys)
+		}
+	})
+
 	// Snapshots are append-only: an existing backup must never be
 	// overwritten, not even by a bug that reuses a key.
 	test.Run("create fails for an existing key", func(test *testing.T) {

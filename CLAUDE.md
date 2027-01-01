@@ -148,7 +148,8 @@ stable. Everything else goes in `internal/`; `pkg/` may import `internal/` packa
   Don't relax `errcheck`; it protects the code that writes snapshot files.
 - Every `//nolint` names the linter and explains why (`//nolint:gosec // reason`).
 - Stream large data (repositories, attachments) through `snapshot.Create`. Never buffer a
-  whole export in memory.
+  whole export in memory. If the data turns out to be incomplete, cancel the context passed
+  to `Create` before `Close`, so the file is discarded.
 - Use the HTTP client from `environment.HTTPClient()`. It already backs off on 429 and 5xx
   and honors rate-limit headers, so don't write retry loops in providers. If an API needs
   special handling, improve `internal/httpclient` instead.
